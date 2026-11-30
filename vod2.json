@@ -8,11 +8,11 @@
       "ext": "https://ghp.xptvhelper.link/https://raw.githubusercontent.com/gaoshangshuai/tvbox-test/refs/heads/main/js/233dm.js"
     },
     {
-      "key": "youku",
-      "name": "优酷视频",
+      "key": "xhs",
+      "name": "小红书直播",
       "type": 3,
-      "api": "csp_youku",
-      "ext": "https://ghp.xptvhelper.link/https://raw.githubusercontent.com/gaoshangshuai/tvbox-test/refs/heads/main/js/youku.js"
+      "api": "csp_xhs",
+      "ext": "https://ghp.xptvhelper.link/https://raw.githubusercontent.com/gaoshangshuai/tvbox-test/refs/heads/main/js/xhs.js"
     },
     
 
