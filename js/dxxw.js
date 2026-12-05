@@ -1,333 +1,320 @@
-// 河南广播电视台（大象新闻）TVBox 解析 - 极速全量双线路版
-// 特性：单次大包请求瞬间加载所有剧集，保留 MP4/M3U8 双线路，不过滤任何视频
-// 更新：
-//   1) 特别节目 Tab：固定节目合集（中国节日 / 元宵 / 端午 / 七夕 / 中秋 / 重阳 / 清明 / 河南春晚）
-//   2) 综艺 Tab：综艺频道原始内容
-//   3) 推荐 / 王牌栏目：保持不变
-//   4) 端午、河南春晚海报已替换为 126 图床直链
+/**
+ * 河南广播电视台（大象新闻）XPTV 插件 V20261205b
+ *
+ * 数据源（大象新闻公开接口，仅处理官方免费内容）：
+ *  - 推荐：pubmod /mobile/cms/origins?channelId=1563699230823424002（全站聚合）
+ *  - 河南新闻联播：web 栏目页 www.hntv.tv/hnxwlb/page/<n>/48 服务端渲染
+ *  - 中国节日：官方大象号 1413156608060596224 的 articleType=11 奇妙游/春晚合集
+ *  - 中国节气：官方大象号 1413156607494365184 的 articleType=11《不一样的中国节气》
+ *  - 王牌栏目：CMS channelId=1876440581130223617（梨园春/百姓调解/百姓315 ...）
+ *
+ * 核心取流（关键突破）：
+ *  articleType=11 是「视频专辑」页。share.hntv.tv/news/11/<id> 的
+ *  __NEXT_DATA__.article.videosDTO.list[].videoAlbumDTO.episodeList[] 内嵌了
+ *  完整剧集直链（url=mp4/m3u8），并有 episodeTagDTOList[].episodeDTOList[]
+ *  子分组（如「纯享版」片段）。无需任何签名/额外接口，实测 HTTP 206 Range 可拉。
+ *  这正是用户所说「中国节日只有片段」的片段来源。
+ *
+ * 播放源均为官方 CDN 直连（new-file.hntv.tv / media2.hndt.com / media2.hntv.tv），
+ * 无签名、无鉴权，设备端可直接播放。
+ *
+ * 合规：仅用于授权范围内的协议还原与个人学习，仅处理官方免费公开内容。
+ */
 
 const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1';
+const UA_MEDIA = 'AppleCoreMedia/1.0.0.22F76 (iPhone; U; CPU OS 18_5 like Mac OS X; zh_cn)';
+const CMS = 'https://pubmod.hntv.tv';
+const DXNUM = 'https://dxnum.hntv.tv';
+const WEB = 'https://www.hntv.tv';
+const SHARE = 'https://share.hntv.tv';
 const PAGE_SIZE = 36;
-const BASE_URL = 'https://pubmod.hntv.tv';
-const REFERER = 'https://static.hntv.tv/';
-const DEFAULT_PIC = 'https://cmsres.dianzhenkeji.com/zhlfres/images/dxdefault.jpg';
 
-// ============ 【固定节目海报直链】 ============
-const PIC_FESTIVAL = 'https://gd-hbimg.huaban.com/46ae81d8c46c7c9d6e2b4a7d7ce04dfd7d0a125e3d66c-7ZM2QT_fw658';
-const PIC_YUANXIAO = 'https://i0.hdslb.com/bfs/bangumi/image/7d79cb63d2b157d1b0a33ad30ba13091976c4ff0.png';
-const PIC_DUANWU = 'https://nimg.ws.126.net/?url=http%3A%2F%2Fdingyue.ws.126.net%2F2026%2F0613%2F6d1154dej00tgk640004wd000hs00vmg.jpg&thumbnail=660x2147483647&quality=80&type=jpg';
-const PIC_QIXI = 'https://bkimg.cdn.bcebos.com/pic/a8014c086e061d950a7b87d0f9a31dd162d9f3d35c99';
-const PIC_ZHONGQIU = 'https://bkimg.cdn.bcebos.com/pic/a1ec08fa513d269759ee22edafaaa5fb43166d22727b';
-const PIC_CHONGYANG = 'https://imgbdb3.bendibao.com/zzbdb/jieri/202610/16/20261016140618_79047.jpg';
-const PIC_QINGMING = 'https://bkimg.cdn.bcebos.com/pic/f3d3572c11dfa9ec8a13a7b22e9ce003918fa0ec6b4b';
-const PIC_CHUNWAN = 'https://nimg.ws.126.net/?url=http%3A%2F%2Fdingyue.ws.126.net%2F2026%2F0127%2Fd87b845fj00t9i4bo004id000hs00vmg.jpg&thumbnail=660x2147483647&quality=80&type=jpg';
-// ================================================
+// 官方大象号 ID（articleType=11 专辑入口）
+const DX_FESTIVAL = '1413156608060596224';  // 中国节日（奇妙游/春晚合集）
+const DX_SOLARTERM = '1413156607494365184'; // 中国节气（不一样的中国节气）
+const CH_WANGBAI = '1876440581130223617';   // 王牌栏目频道
+const CH_ORIGINS = '1563699230823424002';   // 推荐（全站聚合）
+const HNXWLB_CID = '1274969872668954624';   // 河南新闻联播频道（备用）
 
-// ============ 【固定中国节日剧集配置】 ============
-const FESTIVAL_ARTICLE_ID = '2103125486051745794';
-const FIXED_FESTIVAL_TYPE = 'fixedFestival2026';
-const FIXED_FESTIVAL_NAME = '2026中国节日奇妙游';
-const FIXED_FESTIVAL_CARD_NAME = '中国节日';
-const FIXED_FESTIVAL_VIDEOS = [
-    { name: '2026中秋奇妙游', url: 'https://new-file.hntv.tv/attachment/dxnum/1176077916849704960/2026/300d5a22c2436a0d61990c82f8ebea52.mp4' },
-    { name: '2026七夕游',     url: 'https://new-file.hntv.tv/attachment/dxnum/1176077916849704960/2026/654729e51d6b03c2d5f86d571ea28ac1.mp4' },
-    { name: '2026端午奇妙游', url: 'https://new-file.hntv.tv/attachment/dxnum/1176077916849704960/2026/1690664ccbe032069198b99fc3aa712f.mp4' },
-    { name: '2026清明奇妙游', url: 'https://new-file.hntv.tv/attachment/dxnum/1176077916849704960/2026/7437b88de969ab461ad841fdec4f0262.mp4' },
-    { name: '2026元宵奇妙游', url: 'https://new-file.hntv.tv/attachment/dxnum/1176077916849704960/2026/eb0ebca1fab4c7f5357277e1b20adc05.mp4' },
-    { name: '2026河南春晚“马蹄升升·潮前跃”', url: 'https://new-file.hntv.tv/attachment/dxnum/1176077916849704960/2026/f5d745a47e5a00d2df1aca9dc7207fbb.mp4' },
-    { name: '2025《重阳奇妙游》', url: 'https://new-file.hntv.tv/attachment/dxnum/1176077916849704960/2025/e6bbe3cdcf4fa47c23be3ad1b8c593ae.mp4' },
-    { name: '2025中秋奇妙游', url: 'https://new-file.hntv.tv/attachment/dxnum/1176077916849704960/2025/9cf7eebb6f5b65a36c9045a51918cda5.mp4' },
-    { name: '2025七夕奇妙游', url: 'https://new-file.hntv.tv/attachment/dxnum/1176077916849704960/2025/3f4de60d9840d57e34d508ecc76db61b.mp4' },
-    { name: '2025端午奇妙游', url: 'https://new-file.hntv.tv/attachment/dxnum/1271255083757211648/2025/5a21043c58ec8b2958614dbdb9fa0cdc.mp4' },
-    { name: '2025清明奇妙游', url: 'https://media2.hndt.com/data_02/1/3/2025/04/03/a035cfc20eb227d81c9089ad328550c4/1907778344860348418_1280x720_1200.m3u8' }
-];
-// ================================================
-
-// ============ 【固定元宵奇妙游】 ============
-const FIXED_YUANXIAO_TYPE = 'fixedYuanxiao';
-const FIXED_YUANXIAO_NAME = '元宵奇妙游';
-const FIXED_YUANXIAO_VIDEOS = [
-    { name: '2025元宵奇妙游', url: 'https://media2.hndt.com/data_02/1/3/2025/02/11/e5f10430ddc98b6347c33a9ee16823f5.mp4' },
-    { name: '2024元宵奇妙游', url: 'https://media2.hndt.com/data_01/1/3/2024/02/26/6d8b9c280fbd3154e4cf9ae16151dabb/1762052503335698433_1920x1080_4000.m3u8' },
-    { name: '2023元宵奇妙游', url: 'https://media2.hndt.com/data_01/1/3/2023/02/04/2803c6a511a3d288b42633c843afbdfe/1621831625580843009_1920x1080_6000.m3u8' },
-    { name: '2022元宵奇妙游', url: 'https://media2.hntv.tv/data_01/1/3/2022/02/14/d96c6a1ce142b2f6570c0887c629cebd/1493225848993562625_1920x1080_2000.m3u8' },
-    { name: '2021元宵奇妙游', url: 'https://media2.hntv.tv/data_01/1/3/2021/09/11/779774feb3c384cce57d7ade2a79621d.mp4' }
-];
-// ================================================
-
-// ============ 【固定端午奇妙游】 ============
-const FIXED_DUANWU_TYPE = 'fixedDuanwu';
-const FIXED_DUANWU_VIDEOS = [
-    { name: '2024端午奇妙游', url: 'https://media2.hndt.com/data_02/1/3/2024/06/09/d933619b33fa5a02cc7575452b957526.mp4' },
-    { name: '2023端午奇妙游', url: 'https://media2.hndt.com/data_01/1/3/2023/06/22/a5f51ae6e6b1d91e7add9e6a43b34d46/1671845081408200706.m3u8' },
-    { name: '2022端午奇妙游', url: 'https://media2.hndt.com/data_01/1/3/2022/06/02/fff40b0eb06ccca221aa93383e77a903.mp4' },
-    { name: '2021端午奇妙游', url: 'https://media2.hntv.tv/data_01/1/3/2021/10/01/20762c74fb3c1cfe708c84c83f645eb6.mp4' }
-];
-// ================================================
-
-// ============ 【固定七夕奇妙游】 ============
-const FIXED_QIXI_TYPE = 'fixedQixi';
-const FIXED_QIXI_VIDEOS = [
-    { name: '2026七夕奇妙游', url: 'https://new-file.hntv.tv/attachment/dxnum/1176077916849704960/2026/654729e51d6b03c2d5f86d571ea28ac1.mp4' },
-    { name: '2025七夕奇妙游', url: 'https://new-file.hntv.tv/attachment/dxnum/1176077916849704960/2025/3f4de60d9840d57e34d508ecc76db61b.mp4' },
-    { name: '2024七夕奇妙游', url: 'https://media2.hndt.com/data_02/1/3/2024/08/10/152b52631a0e5f50df8d61dfbaa05e92.mp4' },
-    { name: '2023七夕奇妙游', url: 'https://media2.hndt.com/data_01/1/3/2023/08/22/2a6e4f2abd7f1fc6e5a56f4594a7c7a1/1693902712468246529.m3u8' },
-    { name: '2022七夕奇妙游', url: 'https://media2.hndt.com/data_01/1/3/2022/08/03/d88352a3aa007c938f3efcf64180c98a.mp4' },
-    { name: '2021七夕奇妙游', url: 'https://media2.hntv.tv/data_01/1/3/2021/08/13/d6a3428cb126b4821f63f88e994c63c4.mp4' }
-];
-// ================================================
-
-// ============ 【固定中秋奇妙游】 ============
-const FIXED_ZHONGQIU_TYPE = 'fixedZhongqiu';
-const FIXED_ZHONGQIU_VIDEOS = [
-    { name: '2024中秋奇妙游', url: 'https://media2.hndt.com/data_02/1/3/2024/09/16/387374d71c70ddd2d96d36d3106ae31d.mp4' },
-    { name: '2023中秋奇妙游', url: 'https://media2.hndt.com/data_01/1/3/2023/09/28/49d841cf5500f49cdb5055da2f67a536/1707376185226919938_1920x1080_2000.m3u8' },
-    { name: '2022中秋奇妙游', url: 'https://media2.hndt.com/data_01/1/3/2022/09/15/540a848537721b70453c43adebddbdcd.mp4' },
-    { name: '2021中秋奇妙游', url: 'https://media2.hntv.tv/data_01/1/3/2021/09/19/5f60348673298500915b6fc5417cc461.mp4' }
-];
-// ================================================
-
-// ============ 【固定重阳奇妙游】 ============
-const FIXED_CHONGYANG_TYPE = 'fixedChongyang';
-const FIXED_CHONGYANG_VIDEOS = [
-    { name: '2024重阳奇妙游', url: 'https://media2.hndt.com/data_02/1/3/2024/10/11/37d3699ed2524ebdfa5fa390c84e8f60/1844674958397370369_1280x720_1200.m3u8' },
-    { name: '2023重阳奇妙游', url: 'https://media2.hndt.com/data_01/1/3/2023/10/22/cacddae23933a0e195eaa774c40256c8/1716075862617063426_1920x1080_2000.m3u8' },
-    { name: '2022重阳奇妙游', url: 'https://media2.hndt.com/data_01/1/3/2022/10/03/2358ae72e49d9aa5aa1719f1318f6d1d.mp4' },
-    { name: '2021重阳奇妙游', url: 'https://media2.hntv.tv/data_01/1/3/2021/10/13/9a74707679b5776a5b2ad9e623e10fcf.mp4' }
-];
-// ================================================
-
-// ============ 【固定清明奇妙游】 ============
-const FIXED_QINGMING_TYPE = 'fixedQingming';
-const FIXED_QINGMING_VIDEOS = [
-    { name: '2026清明奇妙游', url: 'https://new-file.hntv.tv/attachment/dxnum/1176077916849704960/2026/7437b88de969ab461ad841fdec4f0262.mp4' },
-    { name: '2025清明奇妙游', url: 'https://media2.hndt.com/data_02/1/3/2025/04/03/a035cfc20eb227d81c9089ad328550c4/1907778344860348418_1280x720_1200.m3u8' },
-    { name: '2024清明奇妙游', url: 'https://media2.hndt.com/data_01/1/3/2024/04/05/5d7776e965d58c199091ee00f1d794d5/1776048683417698306_1920x1080_4000.m3u8' },
-    { name: '2023清明奇妙游', url: 'https://media2.hndt.com/data_01/1/3/2023/06/22/e785a9400694055c3d1a2dee608bc5c1.mp4' },
-    { name: '2022清明奇妙游', url: 'https://media2.hndt.com/data_01/1/3/2023/02/27/e547f4f50d9e12e5b2383973aa98e6e8.mp4' },
-    { name: '2021清明奇妙游', url: 'https://vmsres.dianzhenkeji.com/1/DXNews/2021/4/09/1380512113663041536.mp4' }
-];
-// ================================================
-
-// ============ 【固定河南春晚】 ============
-const FIXED_CHUNWAN_TYPE = 'fixedChunwan';
-const FIXED_CHUNWAN_VIDEOS = [
-    { name: '2025河南春晚', url: 'https://media2.hndt.com/data_02/1/3/2025/01/27/c0860dd71ab7aac1497393ff9b5dc8cd/1883564917859901441_1920x1080_4000.m3u8' },
-    { name: '2024河南春晚', url: 'https://media2.hndt.com/data_01/1/3/2024/02/08/0d6bbac6c21e504cea898c2766743f52/1755270384760487938_1920x1080_4000.m3u8' },
-    { name: '2023河南春晚', url: 'https://media2.hndt.com/data_01/1/3/2023/01/20/12f7d9d8a072f727f39ec1916013ba80/1616337311476060162_1920x1080_6000.m3u8' },
-    { name: '2022河南春晚', url: 'https://media2.hndt.com/data_01/1/3/2022/01/31/fc3d5e1268d097a8d347c17097e4a8b7/1487851063275786241.m3u8' },
-    { name: '2021河南春晚', url: 'https://stream5vod.hndt.com/vod/DXNews/2021/2/13/1360571418156449792.mp4/index.m3u8' }
-];
-// ================================================
-
-// ============ 【特别节目固定节目列表】 ============
-const FIXED_PROGRAMS = [
-    { type: FIXED_FESTIVAL_TYPE, name: FIXED_FESTIVAL_CARD_NAME, contentName: FIXED_FESTIVAL_NAME, pic: PIC_FESTIVAL, videos: FIXED_FESTIVAL_VIDEOS, lineTitle: 'MP4线路(推荐)' },
-    { type: FIXED_YUANXIAO_TYPE, name: FIXED_YUANXIAO_NAME, pic: PIC_YUANXIAO, videos: FIXED_YUANXIAO_VIDEOS, lineTitle: '元宵奇妙游(全集)' },
-    { type: FIXED_DUANWU_TYPE, name: '端午奇妙游', pic: PIC_DUANWU, videos: FIXED_DUANWU_VIDEOS, lineTitle: '端午奇妙游(全集)' },
-    { type: FIXED_QIXI_TYPE, name: '七夕奇妙游', pic: PIC_QIXI, videos: FIXED_QIXI_VIDEOS, lineTitle: '七夕奇妙游(全集)' },
-    { type: FIXED_ZHONGQIU_TYPE, name: '中秋奇妙游', pic: PIC_ZHONGQIU, videos: FIXED_ZHONGQIU_VIDEOS, lineTitle: '中秋奇妙游(全集)' },
-    { type: FIXED_CHONGYANG_TYPE, name: '重阳奇妙游', pic: PIC_CHONGYANG, videos: FIXED_CHONGYANG_VIDEOS, lineTitle: '重阳奇妙游(全集)' },
-    { type: FIXED_QINGMING_TYPE, name: '清明奇妙游', pic: PIC_QINGMING, videos: FIXED_QINGMING_VIDEOS, lineTitle: '清明奇妙游(全集)' },
-    { type: FIXED_CHUNWAN_TYPE, name: '河南春晚', pic: PIC_CHUNWAN, videos: FIXED_CHUNWAN_VIDEOS, lineTitle: '河南春晚(全集)' }
-];
-// ================================================
-
-// 综艺频道（综艺 Tab 数据源）
-const VARIETY_CHANNEL_ID = '1563699292857946113';
+// 中国节日/节气筛选关键词（从大象号合集里分）
+const FESTIVAL_KW = /奇妙游|春晚|文化节|大联欢|杂技|红星|国宝|节|晚会/i;
+const SOLARTERM_KW = /节气|霜降|立秋|立冬|冬至|夏至|春分|秋分|白露|寒露|小雪|大雪|惊蛰|谷雨|芒种|处暑/i;
 
 let appConfig = {
-    ver: 1,
-    title: '大象新闻',
-    site: 'https://static.hntv.tv',
+    ver: 4,
+    title: '河南广播电视台',
+    site: 'https://www.hntv.tv',
     tabs: [
-        { name: '推荐', ext: { id: 'festival' } },
-        { name: '特别节目', ext: { id: 'special' } },   // 固定节目合集
-        { name: '综艺', ext: { id: 'variety' } },       // 综艺频道原始内容
-        { name: '王牌栏目', ext: { id: '1876440581130223617' } }
-    ]
+        { name: '推荐', ext: { src: 'tuijian' } },
+        { name: '河南新闻联播', ext: { src: 'hnxwlb' } },
+        { name: '中国节日', ext: { src: 'festival' } },
+        { name: '中国节气', ext: { src: 'solarterm' } },
+        { name: '王牌栏目', ext: { src: 'wangpai' } },
+    ],
 };
 
 async function getConfig() { return JSON.stringify(appConfig); }
 
-// 通用：构造固定节目卡片
-function buildProgramCard(p) {
-    const extData = { type: p.type, id: p.type, title: p.contentName || p.name };
+function safeJson(s, fb) {
+    try {
+        if (typeof s === 'object' && s !== null) return s;
+        return JSON.parse(s);
+    } catch (e) { return fb === undefined ? {} : fb; }
+}
+function absUrl(u) {
+    u = String(u || '').trim();
+    if (u.indexOf('//') === 0) return 'https:' + u;
+    if (u.indexOf('http') === 0) return u;
+    return WEB + (u.indexOf('/') === 0 ? u : '/' + u);
+}
+
+// 通用封面提取：兼容 CMS 的 coverImagesList 与大象号 search 的 coverImageList/coverImages
+function pickPic(item) {
+    if (!item) return '';
+    let arr = item.coverImagesList || item.coverImageList || [];
+    // coverImages 有时是 JSON 字符串
+    if (!arr.length && typeof item.coverImages === 'string') {
+        arr = safeJson(item.coverImages, []) || [];
+    } else if (!arr.length && Array.isArray(item.coverImages)) {
+        arr = item.coverImages;
+    }
+    const c = (arr.find(x => x && x.coverBool) || arr[0] || {});
+    let u = c.url || '';
+    if (!u) u = item.dxnumIconUrl || item.thumbnail || item.cover || '';
+    return absUrl(u);
+}
+
+// 从 share 页 __NEXT_DATA__ 取 article
+async function fetchArticle(id, type) {
+    const url = SHARE + '/news/' + (type || 11) + '/' + id;
+    const res = await $fetch.get(url, { headers: { 'User-Agent': UA } });
+    const html = typeof res.data === 'string' ? res.data : '';
+    const m = html.match(/id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+    if (!m) return null;
+    const d = safeJson(m[1], {});
+    try { return d.props.pageProps.article || null; } catch (e) { return null; }
+}
+
+// 把 episode 对象转成 track
+function epToTrack(e) {
+    if (!e) return null;
+    const url = e.url || '';
+    if (!url || (!url.includes('.mp4') && !url.includes('.m3u8'))) return null;
     return {
-        vod_id: JSON.stringify(extData),
-        vod_name: p.name,
-        vod_pic: p.pic || DEFAULT_PIC,
-        vod_remarks: '共' + p.videos.length + '集',
-        vod_content: (p.contentName || p.name) + '：' + p.videos.map(v => v.name).join('、'),
-        ext: extData
+        name: e.videoTitle || e.episodeId || '视频',
+        url: url,
+        pic: e.videoCover || '',
+        ext: { id: e.episodeId || '', url: url },
     };
 }
 
-function chineseToNumber(chinese) {
-    const map = { '零':0,'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10,'百':100,'千':1000 };
-    if (!chinese) return NaN;
-    if (/^\d+$/.test(chinese)) return parseInt(chinese);
-    let result = 0, temp = 0, hasDigit = false;
-    for (let i = 0; i < chinese.length; i++) {
-        const num = map[chinese[i]];
-        if (num === undefined) return NaN;
-        if (num === 10 || num === 100 || num === 1000) {
-            if (temp === 0) temp = 1;
-            result += temp * num; temp = 0;
-        } else { temp = num; }
-        hasDigit = true;
-    }
-    return hasDigit ? result + temp : NaN;
+function dedupTracks(tracks) {
+    const seen = new Set();
+    return tracks.filter(t => { if (!t || seen.has(t.url)) return false; seen.add(t.url); return true; });
 }
 
-function extractEpisodeNumber(title) {
-    if (!title) return 99999;
-    const match = title.match(/第\s*([0-9]+|[零一二三四五六七八九十百千]+)\s*[集话期]/);
-    if (match && match[1]) { const num = chineseToNumber(match[1]); if (!isNaN(num)) return num; }
-    const matchDate = title.match(/^(\d{8})/);
-    if (matchDate && matchDate[1]) return parseInt(matchDate[1]);
-    const match3 = title.match(/(\d+)\s*$/);
-    if (match3 && match3[1]) return parseInt(match3[1]);
-    return 99999;
+// 解析 articleType=11 专辑：返回 [{title, tracks:[...]}]
+// 主剧集与「拆分片段」分成两条线路，避免整期+几百条拆条混在一起
+function parseAlbumLines(article) {
+    const lines = [];
+    if (!article) return lines;
+    const vd = article.videosDTO || {};
+    (vd.list || []).forEach(lst => {
+        const va = lst.videoAlbumDTO || {};
+        const tag = lst.tag || '';
+        const album = va.albumName || article.articleTitle || '合集';
+        const main = [];
+        const subs = [];
+        const baseTitle = album + (tag && tag !== album ? ' - ' + tag : '');
+
+        const mainEp = epToTrack(va);
+        if (mainEp) main.push(mainEp);
+        (va.episodeList || []).forEach(ep => {
+            const t = epToTrack(ep);
+            if (t) main.push(t);
+            // 拆条片段（videoType=2）单独归到子线路
+            (ep.episodeTagDTOList || []).forEach(et => {
+                const subTag = et.tag || '片段';
+                (et.episodeDTOList || []).forEach(e => {
+                    const st = epToTrack(e);
+                    if (st) { st.name = '[' + subTag + '] ' + st.name; subs.push(st); }
+                });
+            });
+        });
+        const mainU = dedupTracks(main);
+        const subU = dedupTracks(subs);
+        if (mainU.length) lines.push({ title: baseTitle, tracks: mainU });
+        if (subU.length) lines.push({ title: baseTitle + ' - 片段/拆条', tracks: subU });
+    });
+    return lines;
 }
 
-function extractUrls(item) {
-    let mp4 = '', m3u8 = '';
-    if (item.articleAttachmentsList && item.articleAttachmentsList.length > 0) {
-        const v = item.articleAttachmentsList.find(a => a.category === 'VIDEO') || item.articleAttachmentsList[0];
-        if (v && v.url && v.url.endsWith('.mp4')) mp4 = v.url;
-    }
-    if (!mp4 && item.videoCoverDTO && item.videoCoverDTO.url && item.videoCoverDTO.url.endsWith('.mp4')) {
-        mp4 = item.videoCoverDTO.url;
-    }
-    if (!mp4) {
-        const cand = item.videoUrl || item.playUrl || item.fileUrl || item.adrUrl || item.videoPath ||
-                     (typeof item.url === 'string' ? item.url : '') ||
-                     (item.video && typeof item.video.url === 'string' ? item.video.url : '');
-        if (cand && cand.endsWith('.mp4')) mp4 = cand;
-        if (!m3u8 && cand && cand.includes('.m3u8')) m3u8 = cand;
-    }
-    if (item.streams && item.streams.length > 0) {
-        const s = item.streams[0];
-        m3u8 = s.adr_original || s.adr_1080 || s.adr_720 || '';
-    }
-    return { mp4, m3u8 };
+// 兼容旧调用：返回扁平 groups（供 albumToCard 计数）
+function parseAlbum(article) {
+    return parseAlbumLines(article).map(l => ({ tag: l.title, album: l.title, cover: '', tracks: l.tracks }));
 }
 
-function scanStrings(obj) {
-    let mp4 = '', m3u8 = '';
-    for (const k in obj) {
-        const v = obj[k];
-        if (typeof v === 'string') {
-            if (!mp4 && v.indexOf('.mp4') > 0) mp4 = v;
-            if (!m3u8 && v.indexOf('.m3u8') > 0) m3u8 = v;
-        }
-    }
-    return { mp4, m3u8 };
+function albumToCard(article) {
+    const id = String(article.articleId || article.id || '');
+    const groups = parseAlbum(article);
+    const cnt = groups.reduce((s, g) => s + g.tracks.length, 0);
+    let pic = pickPic(article);
+    if (!pic && groups.length) pic = groups[0].cover || '';
+    return {
+        vod_id: JSON.stringify({ id, type: 11, album: 1 }),
+        vod_name: article.articleTitle || '合集',
+        vod_pic: pic,
+        vod_remarks: '共' + cnt + '集',
+        vod_content: (article.summary || article.articleIntro || '').slice(0, 120),
+        ext: { id, type: 11, album: 1 },
+    };
 }
 
-function deepCollect(node, out) {
-    if (node === null || node === undefined) return;
-    if (Array.isArray(node)) { for (const v of node) deepCollect(v, out); return; }
-    if (typeof node !== 'object') return;
+// ==================== 推荐 / 王牌栏目（CMS 列表）====================
+async function getCardsCms(channelId, page, kw) {
+    page = Math.max(1, page || 1);
+    const url = CMS + '/mobile/cms/articles?channelId=' + channelId + '&tenantId=DXNews&pageNo=' + page + '&pageSize=' + PAGE_SIZE;
+    const res = await $fetch.get(url, {
+        headers: { 'User-Agent': UA, 'Accept': 'application/json, text/plain, */*', 'Origin': 'https://static.hntv.tv', 'Referer': 'https://static.hntv.tv/' },
+    });
+    const json = safeJson(res.data, {});
+    const list = (json.result && json.result.content) || [];
+    const cards = [];
+    list.forEach(x => {
+        const title = String(x.title || x.articleTitle || '').replace(/<[^>]+>/g, '').trim();
+        if (!title) return;
+        if (kw && !kw.test(title)) return;
+        const id = String(x.realArticleId || x.id || '');
+        if (!id) return;
+        const type = String(x.articleType || 11);
+        const pic = pickPic(x);
+        cards.push({
+            vod_id: JSON.stringify({ id, type, name: title }),
+            vod_name: title,
+            vod_pic: pic,
+            vod_remarks: type === '11' ? '合集' : '视频',
+            vod_content: String(x.summary || '').slice(0, 120),
+            ext: { id, type, name: title },
+        });
+    });
+    return cards;
+}
 
-    let { mp4, m3u8 } = extractUrls(node);
-    if (!mp4 && !m3u8) { const s = scanStrings(node); mp4 = s.mp4; m3u8 = s.m3u8; }
+// ==================== 推荐（origins 接口）====================
+async function getCardsTuijian(page) {
+    page = Math.max(1, page || 1);
+    const url = CMS + '/mobile/cms/origins?channelId=' + CH_ORIGINS + '&tenantId=DXNews&pageNo=' + page + '&pageSize=50';
+    const res = await $fetch.get(url, {
+        headers: { 'User-Agent': UA, 'Accept': 'application/json, text/plain, */*', 'Origin': 'https://static.hntv.tv', 'Referer': 'https://static.hntv.tv/' },
+    });
+    const json = safeJson(res.data, {});
+    const list = (json.result && json.result.content) || [];
+    const cards = [];
+    list.forEach(x => {
+        const id = String(x.realArticleId || x.id || '');
+        const title = String(x.articleOriginName || x.title || '').replace(/<[^>]+>/g, '').trim();
+        if (!id || !title) return;
+        const pic = pickPic(x);
+        // 单集若已带 mp4，塞进 ext 便于直接播放
+        let mp4 = '';
+        const ats = x.articleAttachmentsList || [];
+        const av = ats.find(a => a.category === 'VIDEO');
+        if (av && av.url && av.url.includes('.mp4')) mp4 = av.url;
+        cards.push({
+            vod_id: JSON.stringify({ id, type: String(x.articleType || 11), name: title, mp4 }),
+            vod_name: title,
+            vod_pic: pic,
+            vod_remarks: mp4 ? '可播放' : '合集/视频',
+            vod_content: String(x.summary || '').slice(0, 120),
+            ext: { id, type: String(x.articleType || 11), name: title, mp4 },
+        });
+    });
+    return cards;
+}
 
-    if (mp4 || m3u8) {
-        const title = node.title || node.videoTitle || node.name || node.articleTitle || ('视频' + (out.length + 1));
-        out.push({
-            title: String(title),
-            mp4, m3u8,
-            id: node.videoId || node.realArticleId || node.id || '',
-            originName: node.articleOriginName || node.originName || '',
-            pic: (node.coverImagesList && node.coverImagesList.find(c => c.coverBool) || {}).url ||
-                 (node.coverImagesList && node.coverImagesList[0] || {}).url ||
-                 node.thumbnail || node.cover || node.pic || ''
+// ==================== 河南新闻联播（web 栏目页）====================
+async function getCardsNews(page) {
+    page = Math.max(1, page || 1);
+    const cheerio = createCheerio();
+    const url = WEB + '/hnxwlb/page/' + page + '/48';
+    const res = await $fetch.get(url, { headers: { 'User-Agent': UA } });
+    const html = typeof res.data === 'string' ? res.data : '';
+    const $ = cheerio.load(html);
+    const cards = [];
+    $('li.age-b').each((i, el) => {
+        const a = $(el).find('a').first();
+        const href = a.attr('href') || '';
+        const mm = href.match(/\/news\/(\d+)\/(\d+)/);
+        if (!mm) return;
+        const type = mm[1], id = mm[2];
+        const img = $(el).find('img').first();
+        const pic = absUrl(img.attr('data-original') || img.attr('src') || '');
+        const title = (img.attr('alt') || a.text() || '').trim();
+        if (!id || !title) return;
+        cards.push({
+            vod_id: JSON.stringify({ id, type, name: title }),
+            vod_name: title,
+            vod_pic: pic,
+            vod_remarks: '新闻联播',
+            ext: { id, type, name: title },
+        });
+    });
+    return cards;
+}
+
+// ==================== 中国节日 / 中国节气（大象号 type11 专辑）====================
+async function getCardsAlbum(src, page) {
+    page = Math.max(1, page || 1);
+    const dxnumId = src === 'festival' ? DX_FESTIVAL : DX_SOLARTERM;
+    const url = DXNUM + '/dxnum/p/article/search/get?dxnumId=' + dxnumId + '&articleType=11&limit=50';
+    const res = await $fetch.get(url, { headers: { 'User-Agent': UA } });
+    const json = safeJson(res.data, {});
+    const r = json.result;
+    const items = (r && r.items) || (Array.isArray(r) ? r : []);
+    const kw = src === 'festival' ? FESTIVAL_KW : SOLARTERM_KW;
+    const cards = [];
+    const seen = new Set();
+    items.forEach(x => {
+        const id = String(x.articleId || x.id || '');
+        const title = String(x.articleTitle || x.title || '').replace(/<[^>]+>/g, '').trim();
+        if (!id || seen.has(id)) return;
+        if (kw && !kw.test(title)) return;
+        seen.add(id);
+        const pic = pickPic(x);
+        cards.push({
+            vod_id: JSON.stringify({ id, type: 11, album: 1, name: title }),
+            vod_name: title,
+            vod_pic: pic,
+            vod_remarks: src === 'festival' ? '中国节日' : '中国节气',
+            ext: { id, type: 11, album: 1, name: title },
+        });
+    });
+    // 节气只有一个专辑，若被筛掉则强制补回
+    if (src === 'solarterm' && !cards.length) {
+        items.forEach(x => {
+            const id = String(x.articleId || x.id || '');
+            if (id === '1836327919034773505') {
+                cards.push({
+                    vod_id: JSON.stringify({ id, type: 11, album: 1, name: '不一样的中国节气' }),
+                    vod_name: x.articleTitle || '不一样的中国节气',
+                    vod_pic: pickPic(x), vod_remarks: '中国节气',
+                    ext: { id, type: 11, album: 1, name: '不一样的中国节气' },
+                });
+            }
         });
     }
-    for (const k in node) deepCollect(node[k], out);
+    return cards;
 }
 
 async function getCards(ext) {
-    ext = JSON.parse(ext);
+    ext = typeof ext === 'string' ? safeJson(ext, {}) : (ext || {});
+    const src = ext.src || 'tuijian';
     const page = ext.page || 1;
-    const channelId = ext.id;
-
-    // ========== 【特别节目】全部固定节目卡片 ==========
-    if (channelId === 'special') {
-        if (page > 1) return JSON.stringify({ list: [], filter: [] });
-        return JSON.stringify({ list: FIXED_PROGRAMS.map(buildProgramCard), filter: [] });
-    }
-    // ====================================================
-
-    // ========== 【兼容】直接请求某个固定节目 ==========
-    const fixedProg = FIXED_PROGRAMS.find(p => p.type === channelId);
-    if (fixedProg) {
-        return JSON.stringify({ list: [buildProgramCard(fixedProg)], filter: [] });
-    }
-    if (typeof channelId === 'string' && channelId.indexOf('article:') === 0) {
-        const p = FIXED_PROGRAMS.find(p => p.type === FIXED_FESTIVAL_TYPE);
-        return JSON.stringify({ list: [buildProgramCard(p)], filter: [] });
-    }
-    // ====================================================
-
-    if (channelId === 'festival') {
-        let list = [];
-        const headers = { 'User-Agent': UA, 'Accept': 'application/json, text/plain, */*', 'Origin': 'https://static.hntv.tv', 'Referer': REFERER };
-        const url = `${BASE_URL}/mobile/cms/origins?channelId=1563699230823424002&tenantId=DXNews&pageNo=${page}&pageSize=50`;
-        try {
-            const { data } = await $fetch.get(url, { headers });
-            const json = typeof data === 'string' ? JSON.parse(data) : data;
-            if (json.code === 0 && json.result && json.result.content) {
-                list = json.result.content.map(item => {
-                    let picUrl = item.coverImagesList?.find(c => c.coverBool)?.url || item.coverImagesList?.[0]?.url || item.thumbnail || DEFAULT_PIC;
-                    const detailId = item.realArticleId || item.id || '';
-                    const { mp4 } = extractUrls(item);
-                    const originName = item.articleOriginName || item.title;
-                    const extData = { id: detailId, mp4, originName, title: item.title };
-                    return {
-                        vod_id: JSON.stringify(extData),
-                        vod_name: item.title || '',
-                        vod_pic: picUrl,
-                        vod_remarks: mp4 ? '【单集可播放】' : '【点击查看合集】',
-                        vod_content: item.summary || '',
-                        ext: extData
-                    };
-                });
-            }
-        } catch (e) { console.error('获取推荐失败:', e); }
-        return JSON.stringify({ list, filter: [] });
-    }
-
-    // ========== 【综艺】走综艺频道原始数据 ==========
-    const realChannelId = (channelId === 'variety') ? VARIETY_CHANNEL_ID : channelId;
-
-    const url = `${BASE_URL}/mobile/cms/articles?channelId=${realChannelId}&tenantId=DXNews&pageNo=${page}&pageSize=${PAGE_SIZE}`;
-    const headers = { 'User-Agent': UA, 'Accept': 'application/json, text/plain, */*', 'Origin': 'https://static.hntv.tv', 'Referer': REFERER };
     let list = [];
-    try {
-        const { data } = await $fetch.get(url, { headers });
-        const json = typeof data === 'string' ? JSON.parse(data) : data;
-        if (json.code === 0 && json.result && json.result.content) {
-            list = json.result.content.map(item => {
-                let picUrl = item.coverImagesList?.find(c => c.coverBool)?.url || item.coverImagesList?.[0]?.url || item.thumbnail || DEFAULT_PIC;
-                const detailId = item.realArticleId || item.id || '';
-                const { mp4 } = extractUrls(item);
-                const originName = item.articleOriginName || item.title;
-                const extData = { id: detailId, mp4, originName, title: item.title };
-                return {
-                    vod_id: JSON.stringify(extData),
-                    vod_name: item.title || '',
-                    vod_pic: picUrl,
-                    vod_remarks: mp4 ? '【单集可播放】' : '【点击查看合集】',
-                    vod_content: item.summary || '',
-                    ext: extData
-                };
-            });
-        }
-    } catch (e) { console.error('获取列表失败:', e); }
-
+    if (src === 'tuijian') list = await getCardsTuijian(page);
+    else if (src === 'hnxwlb') list = await getCardsNews(page);
+    else if (src === 'festival' || src === 'solarterm') list = await getCardsAlbum(src, page);
+    else if (src === 'wangpai') list = await getCardsCms(CH_WANGBAI, page, null);
     return JSON.stringify({ list, filter: [] });
 }
 
@@ -335,118 +322,115 @@ async function getTracks(ext) {
     let e = {};
     try { e = typeof ext === 'string' ? JSON.parse(ext) : ext; } catch (err) { e = { id: ext }; }
 
-    // ========== 【固定节目】剧集列表 ==========
-    const fixedProg = FIXED_PROGRAMS.find(p => p.type === e.type);
-    if (fixedProg) {
-        const tracks = fixedProg.videos.map(v => ({
-            name: v.name,
-            url: v.url,
-            ext: { id: v.url, url: v.url }
-        }));
-        return JSON.stringify({ list: [{ title: fixedProg.lineTitle || '固定线路', tracks }] });
+    // type11 专辑：抓 share 页展开内嵌剧集（主剧集 + 拆条分组）
+    if (String(e.type) === '11' || e.album) {
+        const article = await fetchArticle(e.id, 11);
+        const lines = parseAlbumLines(article);
+        // 剧集全部从专辑页 __NEXT_DATA__ 自动抓取，随官方更新，无硬编码
+        if (!lines.length) lines.push({ title: '暂无剧集', tracks: [] });
+        return JSON.stringify({ list: lines });
     }
-    // ============================================
 
-    let mp4Tracks = [], m3u8Tracks = [];
+    // 单集：ext 直接带 url
+    if (e.mp4 || e.url) {
+        const u = e.mp4 || e.url;
+        return JSON.stringify({ list: [{ title: '播放', tracks: [{ name: e.name || '播放', url: u, ext: { id: e.id, url: u } }] }] });
+    }
 
-    if (e.mp4 || e.m3u8) {
-        if (e.mp4) mp4Tracks.push({ name: e.title || '播放', url: e.mp4, ext: { id: e.id, url: e.mp4 } });
-        if (e.m3u8) m3u8Tracks.push({ name: e.title || '播放', url: e.m3u8, ext: { id: e.id, url: e.m3u8 } });
-    } else if (e.originName) {
-        const headers = { 'User-Agent': UA, 'Accept': 'application/json, text/plain, */*', 'Origin': 'https://static.hntv.tv', 'Referer': REFERER };
-
-        let allVideos = [];
-        try {
-            const originUrl = `${BASE_URL}/mobile/cms/origins?channelId=&tenantId=DXNews&pageNo=1&pageSize=500&origins=${encodeURIComponent(e.originName)}`;
-            const { data } = await $fetch.get(originUrl, { headers });
-            const json = typeof data === 'string' ? JSON.parse(data) : data;
-            if (json.code === 0 && json.result && json.result.content) {
-                allVideos = json.result.content;
-                if (json.result.total && json.result.total > 500 && json.result.totalPage) {
-                    let pageNo = 2;
-                    while (pageNo <= json.result.totalPage && pageNo <= 3) {
-                        const nextUrl = `${BASE_URL}/mobile/cms/origins?channelId=&tenantId=DXNews&pageNo=${pageNo}&pageSize=500&origins=${encodeURIComponent(e.originName)}`;
-                        try {
-                            const nextRes = await $fetch.get(nextUrl, { headers });
-                            const nextJson = typeof nextRes.data === 'string' ? JSON.parse(nextRes.data) : nextRes.data;
-                            if (nextJson.code === 0 && nextJson.result && nextJson.result.content) {
-                                allVideos = allVideos.concat(nextJson.result.content);
-                            }
-                            pageNo++;
-                        } catch (err) { break; }
-                    }
-                }
-            }
-        } catch (err) {
-            console.error('获取 origins 剧集失败:', err);
-        }
-
-        allVideos.forEach(item => {
-            const { mp4, m3u8 } = extractUrls(item);
-            const title = item.title || '未知期数';
-            if (mp4) {
-                mp4Tracks.push({ name: title, url: mp4, ext: { id: item.id, url: mp4 } });
-            }
-            if (m3u8) {
-                m3u8Tracks.push({ name: title, url: m3u8, ext: { id: item.id, url: m3u8 } });
+    // 从 article 里提取视频源（附件 + contentBody）
+    const extractFromArticle = (article, label) => {
+        const tracks = [];
+        if (!article) return tracks;
+        const ats = article.articleAttachmentsList || [];
+        ats.forEach(a => {
+            const u = a.url || '';
+            if (u && (u.includes('.mp4') || u.includes('.m3u8'))) {
+                tracks.push({ name: a.name || a.category || label || '播放', url: u, ext: { id: e.id, url: u } });
             }
         });
+        const cb = article.contentBody || '';
+        const re = /(?:src|href)=["'](https?:\/\/[^"']+\.(?:mp4|m3u8)[^"']*)["']/g;
+        let m;
+        while ((m = re.exec(cb)) !== null) {
+            tracks.push({ name: label || e.name || '播放', url: m[1], ext: { id: e.id, url: m[1] } });
+        }
+        return tracks;
+    };
+
+    let article = await fetchArticle(e.id, e.type);
+    let tracks = extractFromArticle(article, e.name);
+    let lineTitle = '播放';
+
+    // 专题(type8)无直链时：从 specialDTO 找子文章（栏目页链接写死 type0，实际是 type8 专题）
+    if (!tracks.length && article) {
+        const sd = article.specialDTO || {};
+        const subArticles = [];
+        (sd.list || []).forEach(lst => {
+            (lst.articleDTOList || []).forEach(ad => {
+                if (String(ad.articleType) === '0' || String(ad.articleType) === '1') subArticles.push(ad);
+            });
+        });
+        for (const sub of subArticles.slice(0, 12)) {
+            const subId = String(sub.id || sub.articleId || '');
+            if (!subId) continue;
+            const subArt = await fetchArticle(subId, sub.articleType);
+            const subTracks = extractFromArticle(subArt, sub.title || sub.articleTitle || e.name);
+            subTracks.forEach(t => tracks.push(t));
+        }
+        if (tracks.length) lineTitle = e.name || '节目';
     }
 
-    if (mp4Tracks.length === 0 && m3u8Tracks.length === 0) {
-        mp4Tracks.push({ name: '该合集暂无有效播放源', url: '', ext: { id: e.id, url: '' } });
-    }
-
-    const sortTracks = (tracks) => tracks.sort((a, b) => {
-        const numA = extractEpisodeNumber(a.name);
-        const numB = extractEpisodeNumber(b.name);
-        if (numA !== numB) return numA - numB;
-        return (a.ext.id || '').localeCompare(b.ext.id || '');
-    });
-    sortTracks(mp4Tracks);
-    sortTracks(m3u8Tracks);
-
-    let lines = [];
-    if (mp4Tracks.length > 0) lines.push({ title: 'MP4线路(推荐)', tracks: mp4Tracks });
-    if (m3u8Tracks.length > 0) lines.push({ title: 'M3U8线路(备用)', tracks: m3u8Tracks });
-    return JSON.stringify({ list: lines });
+    const uniq = dedupTracks(tracks);
+    return JSON.stringify({ list: [{ title: lineTitle, tracks: uniq }] });
 }
 
 async function getPlayinfo(ext) {
     let e = {};
     try { e = typeof ext === 'string' ? JSON.parse(ext) : ext; } catch (err) { e = { url: ext || '' }; }
-    if (e.url) {
-        if (e.url.includes('.m3u8')) {
-            return JSON.stringify({
-                urls: [e.url],
-                headers: {
-                    'User-Agent': UA,
-                    'Referer': 'https://static.hntv.tv/',
-                    'Origin': 'https://static.hntv.tv',
-                    'Accept': '*/*'
-                }
-            });
-        }
-        if (e.url.includes('new-file.hntv.tv')) {
-            return JSON.stringify({
-                urls: [e.url],
-                headers: {
-                    'User-Agent': 'AppleCoreMedia/1.0.0.22F76 (iPhone; U; CPU OS 18_5 like Mac OS X; zh_cn)',
-                    'Referer': 'https://www.hntv.tv/',
-                    'Origin': 'https://www.hntv.tv'
-                }
-            });
-        }
-        return JSON.stringify({
-            urls: [e.url],
-            headers: {
-                'User-Agent': UA,
-                'Referer': REFERER,
-                'Origin': 'https://static.hntv.tv'
-            }
-        });
-    }
-    return JSON.stringify({ urls: [] });
+    const u = e.url || e.mp4 || '';
+    if (!u) return JSON.stringify({ urls: [] });
+    const isMedia = u.includes('new-file.hntv.tv') || u.includes('.mp4');
+    const headers = {
+        'User-Agent': isMedia ? UA_MEDIA : UA,
+        'Referer': 'https://www.hntv.tv/',
+        'Origin': 'https://www.hntv.tv',
+        'Accept': '*/*',
+    };
+    return JSON.stringify({ urls: [u], headers });
 }
 
-async function search(ext) { return JSON.stringify({ list: [] }); }
+async function search(ext) {
+    let e = {};
+    try { e = typeof ext === 'string' ? JSON.parse(ext) : ext; } catch (err) { e = {}; }
+    const kw = String(e.keyword || e.key || '').trim();
+    if (!kw) return JSON.stringify({ list: [] });
+    // 用大象号搜索接口按关键词找合集
+    const list = [];
+    const seen = new Set();
+    const addItem = (id, title, pic) => {
+        if (!id || seen.has(id) || !title || title.indexOf(kw) < 0) return;
+        seen.add(id);
+        list.push({ vod_id: JSON.stringify({ id, type: 11, album: 1 }), vod_name: title, vod_pic: pic || '', vod_remarks: '合集', ext: { id, type: 11, album: 1 } });
+    };
+    for (const dxId of [DX_FESTIVAL, DX_SOLARTERM]) {
+        try {
+            const url = DXNUM + '/dxnum/p/article/search/get?dxnumId=' + dxId + '&articleType=11&limit=50';
+            const res = await $fetch.get(url, { headers: { 'User-Agent': UA } });
+            const json = safeJson(res.data, {});
+            const r = json.result;
+            const items = (r && r.items) || (Array.isArray(r) ? r : []);
+            items.forEach(x => addItem(String(x.articleId || x.id || ''), String(x.articleTitle || x.title || ''), pickPic(x)));
+        } catch (err) {}
+    }
+    // 王牌栏目（CMS channel）
+    try {
+        const url = CMS + '/mobile/cms/articles?channelId=' + CH_WANGBAI + '&tenantId=DXNews&pageNo=1&pageSize=100';
+        const res = await $fetch.get(url, { headers: { 'User-Agent': UA } });
+        const json = safeJson(res.data, {});
+        const items = (json.result && json.result.content) || [];
+        items.forEach(x => {
+            addItem(String(x.realArticleId || x.id || ''), String(x.title || ''), pickPic(x));
+        });
+    } catch (err) {}
+    return JSON.stringify({ list });
+}
