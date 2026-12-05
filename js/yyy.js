@@ -25,7 +25,7 @@ let appConfig = {
     tabs: [
         { name: '推荐', ext: { pid: 'PG00000022' }, hasMore: false,ui:1 },
         { name: '金牌栏目', ext: { col: 1 }, hasMore: false,ui:1 },
-        { name: '电视剧', ext: { cat: '电视剧' }, hasMore: false },
+        { name: '电视剧', ext: { cat: '电视剧' }, hasMore: false,ui:1},
         { name: '电影', ext: { cat: '电影' }, hasMore: false },
         { name: '纪录片', ext: { cat: '纪录片' }, hasMore: false },
         { name: '微短剧', ext: { cat: '微短剧' }, hasMore: false },
