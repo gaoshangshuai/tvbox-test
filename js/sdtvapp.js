@@ -13,7 +13,7 @@ let appConfig = {
     title: '齐鲁网',
     site: BASE_URL,
     tabs: [
-        { name: '视频', ext: { id: 'video' } },
+        { name: '视频', ext: { id: 'video' },ui:1},
         { name: '影视', ext: { id: 'movie' } },
         { name: '动画', ext: { id: 'haier' } },
         { name: '自然', ext: { id: '17' } },
