@@ -9,12 +9,12 @@ let appConfig = {
     title: '安徽广电',
     site: 'https://www.ahtv.cn',
     tabs: [
-        { name: '男生女生向前冲', ext: { id: '4202' } },
-        { name: '信仰的力量', ext: { id: '31093' } },
-        { name: '科学那么美', ext: { id: '31771' } },
-        { name: '抗敌号角', ext: { id: '32118' } },
-        { name: '点亮历史的灯火', ext: { id: '31872' } },
-        { name: '带着课本去旅行', ext: { id: '31343' } }
+        { name: '男生女生向前冲', ext: { id: '4202' },ui:1 },
+        { name: '信仰的力量', ext: { id: '31093' },ui:1 },
+        { name: '科学那么美', ext: { id: '31771' },ui:1 },
+        { name: '抗敌号角', ext: { id: '32118' },ui:1 },
+        { name: '点亮历史的灯火', ext: { id: '31872' },ui:1 },
+        { name: '带着课本去旅行', ext: { id: '31343' },ui:1 }
     ]
 };
 
