@@ -45,11 +45,11 @@ let appConfig = {
     title: '河南广播电视台',
     site: 'https://www.hntv.tv',
     tabs: [
-        { name: '推荐', ext: { src: 'tuijian' } },
-        { name: '河南新闻联播', ext: { src: 'hnxwlb' } },
-        { name: '中国节日', ext: { src: 'festival' } },
-        { name: '中国节气', ext: { src: 'solarterm' } },
-        { name: '王牌栏目', ext: { src: 'wangpai' } },
+        { name: '推荐', ext: { src: 'tuijian' },ui:1},
+        { name: '河南新闻联播', ext: { src: 'hnxwlb' },ui:1},
+        { name: '中国节日', ext: { src: 'festival' },ui:1},
+        { name: '中国节气', ext: { src: 'solarterm' },ui:1},
+        { name: '王牌栏目', ext: { src: 'wangpai' },ui:1},
     ],
 };
 
