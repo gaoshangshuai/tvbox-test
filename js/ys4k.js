@@ -6,9 +6,9 @@ let appConfig = {
     title: '央视4K',
     site: $config.site || 'https://tv.cctv.com',
     tabs: [
-        { name: '电视剧', ext: { id: 'tv' } },
-        { name: '纪录片', ext: { id: 'doc' } },
-        { name: '特别节目', ext: { id: 'other' } }
+        { name: '电视剧', ext: { id: 'tv' },ui:1},
+        { name: '纪录片', ext: { id: 'doc' },ui:1},
+        { name: '特别节目', ext: { id: 'other' },ui:1}
     ],
 }
 const CID_4K = 'CHAL1558416868484111'
